@@ -20,6 +20,7 @@ REPO_NAME = _GITHUB_REPOSITORY.split("/", 1)[1]
 SHARED_REPO_PATH = f"{SHARED_REPO_BASE}/{REPO_NAME}"
 
 NOTEBOOK_HEADER = "# Databricks notebook source"
+MANAGED_BY_TAG = "managed_by"
 
 
 def correct_path(p: str) -> str:
@@ -43,11 +44,18 @@ def find_existing_job(client: WorkspaceClient, job_name: str):
     return matches[0] if matches else None
 
 
-def deploy_job(client: WorkspaceClient, job_path: Path) -> None:
+def load_job_spec(job_path: Path) -> dict:
     spec = json.loads(job_path.read_text())
-    job_name = spec.get("name")
-    if not job_name:
+    if not spec.get("name"):
         raise ValueError(f"{job_path.name} has no 'name' field")
+    return spec
+
+
+def deploy_job(client: WorkspaceClient, job_path: Path, spec: dict) -> None:
+    job_name = spec["name"]
+    # Marks the job as owned by this repo, so the orphan cleanup only touches
+    # jobs this repo created and never jobs created by hand or by other repos.
+    spec.setdefault("tags", {})[MANAGED_BY_TAG] = REPO_NAME
 
     for task in spec.get("tasks", []):
         notebook_task = task.get("notebook_task")
@@ -163,6 +171,24 @@ def sync_shared_repo(client: WorkspaceClient) -> None:
     print(f"mirrored branch into {SHARED_REPO_PATH}: {len(tree)} files, {len(dirs)} folders, {len(deleted)} stale entries removed")
 
 
+def delete_orphan_jobs(client: WorkspaceClient, wanted_names: set[str]) -> None:
+    """Delete jobs this repo created whose name is no longer in the branch.
+
+    Matches on the job's name field (not the file name, which may have typos),
+    and only on jobs carrying the managed_by tag for this repo.
+    """
+    for job in client.jobs.list():
+        settings = job.settings
+        if not settings or not settings.tags:
+            continue
+        if settings.tags.get(MANAGED_BY_TAG) != REPO_NAME:
+            continue
+        if settings.name in wanted_names:
+            continue
+        client.jobs.delete(job_id=job.job_id)
+        print(f"deleted orphan job '{settings.name}' (job_id={job.job_id})")
+
+
 def main() -> None:
     client = WorkspaceClient()
 
@@ -170,20 +196,25 @@ def main() -> None:
     # a failed sync should abort before any job is touched.
     sync_shared_repo(client)
 
-    job_paths = sorted(JOBS_DIR.rglob("*.json"))
-    if not job_paths:
-        print(f"no job specs found under {JOBS_DIR}, nothing to deploy")
+    # Read every spec before touching the workspace: a broken JSON must stop the
+    # run, otherwise its job would look like an orphan and get deleted.
+    specs = [(p, load_job_spec(p)) for p in sorted(JOBS_DIR.rglob("*.json"))]
+    if not specs:
+        print(f"no job specs found under {JOBS_DIR}")
 
     failures = []
-    for job_path in job_paths:
+    for job_path, spec in specs:
         try:
-            deploy_job(client, job_path)
+            deploy_job(client, job_path, spec)
         except Exception as exc:  # noqa: BLE001 - report and keep deploying the rest
             failures.append(job_path.name)
             print(f"FAILED to deploy '{job_path.name}': {exc}")
 
     if failures:
+        # Skip the orphan cleanup: a job that failed still belongs to the branch.
         raise SystemExit(f"{len(failures)} job(s) failed to deploy: {', '.join(failures)}")
+
+    delete_orphan_jobs(client, {spec["name"] for _, spec in specs})
 
 
 if __name__ == "__main__":
