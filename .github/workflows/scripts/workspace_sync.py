@@ -45,12 +45,27 @@ def local_tree(repo_root: Path, shared_repo_path: str) -> dict[str, tuple[Path, 
         if rel.parts[0] == ".git" or "__pycache__" in rel.parts:
             continue
         fmt = _notebook_format(path)
-        if fmt is not None:
+        if fmt == ImportFormat.SOURCE:
             remote = f"{shared_repo_path}/{rel.with_suffix('').as_posix()}"
         else:
+            # Jupyter notebooks keep their .ipynb name in the workspace.
             remote = f"{shared_repo_path}/{rel.as_posix()}"
         tree[remote] = (path, fmt)
     return tree
+
+
+def _remove_if_wrong_type(client: WorkspaceClient, path: str, wanted: ObjectType) -> None:
+    """Delete path if it exists as another object type (e.g. a file where a notebook goes).
+
+    Overwriting across types fails with ResourceAlreadyExists.
+    """
+    try:
+        status = client.workspace.get_status(path)
+    except NotFound:
+        return
+    if status.object_type != wanted:
+        client.workspace.delete(path, recursive=True)
+        print(f"removed {path} (was {status.object_type.value}, needs {wanted.value})")
 
 
 def _parent_dirs(remote_path: str, shared_repo_path: str) -> set[str]:
@@ -92,6 +107,7 @@ def sync_shared_repo(client: WorkspaceClient, repo_root: Path, shared_repo_path:
                 remote, content, format=ImportFormat.SOURCE, language=Language.PYTHON, overwrite=True
             )
         elif fmt == ImportFormat.JUPYTER:
+            _remove_if_wrong_type(client, remote, ObjectType.NOTEBOOK)
             client.workspace.upload(remote, content, format=ImportFormat.JUPYTER, overwrite=True)
         else:
             client.workspace.upload(remote, content, format=ImportFormat.RAW, overwrite=True)
