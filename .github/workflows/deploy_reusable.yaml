@@ -1,0 +1,45 @@
+name: Deploy Databricks Jobs (reusable)
+
+# Called by deploy_dv/in/qa/pr.yaml. Each caller passes the secrets and variables
+# of its own environment. The sync and the deploy run in parallel: the jobs only
+# reference notebook paths when they run, not when they are created.
+"on":
+  workflow_call:
+    inputs:
+      databricks_client_id:
+        type: string
+        required: true
+    secrets:
+      databricks_host:
+        required: true
+      databricks_client_secret:
+        required: true
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: pip install databricks-sdk
+      - run: python .github/workflows/scripts/sync_workspace.py
+        env:
+          DATABRICKS_HOST: ${{ secrets.databricks_host }}
+          DATABRICKS_CLIENT_ID: ${{ inputs.databricks_client_id }}
+          DATABRICKS_CLIENT_SECRET: ${{ secrets.databricks_client_secret }}
+
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: pip install databricks-sdk
+      - run: python .github/workflows/scripts/deploy_jobs.py
+        env:
+          DATABRICKS_HOST: ${{ secrets.databricks_host }}
+          DATABRICKS_CLIENT_ID: ${{ inputs.databricks_client_id }}
+          DATABRICKS_CLIENT_SECRET: ${{ secrets.databricks_client_secret }}
