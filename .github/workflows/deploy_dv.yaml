@@ -34,6 +34,7 @@ jobs:
       - run: pip install databricks-sdk
       - run: python .github/workflows/scripts/deploy_jobs.py
         env:
+          JOB_ACL_PRESET: open
           DATABRICKS_HOST: ${{ secrets.DATABRICKS_HOST_DV }}
           DATABRICKS_CLIENT_ID: ${{ vars.DATABRICKS_CLIENT_ID_DV }}
           DATABRICKS_CLIENT_SECRET: ${{ secrets.DATABRICKS_CLIENT_SECRET_DV }}
