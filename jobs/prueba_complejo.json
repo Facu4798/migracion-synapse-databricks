@@ -1,6 +1,6 @@
 {
   "name": "prueba-cicd-complejo",
-  "description": "Job de prueba de CI/CD: parámetros de job, tareas encadenadas y valores entre tareas.",
+  "description": "Job de prueba de CI/CD: parámetros de job, tareas encadenadas y valores entre tareas. Segunda versión: prueba de actualización sin duplicar.",
   "max_concurrent_runs": 1,
   "timeout_seconds": 1800,
   "parameters": [
