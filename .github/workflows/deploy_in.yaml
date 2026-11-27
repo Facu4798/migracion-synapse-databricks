@@ -3,7 +3,7 @@ name: Deploy Databricks Jobs (in)
 "on":
   push:
     branches:
-      - "release/int"
+      - "Release/int"
 
 concurrency:
   group: deploy-jobs-in
