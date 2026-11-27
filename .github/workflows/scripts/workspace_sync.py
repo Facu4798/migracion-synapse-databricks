@@ -16,31 +16,40 @@ from config import REPO_ROOT, SHARED_REPO_PATH
 NOTEBOOK_HEADER = "# Databricks notebook source"
 
 
-def _is_notebook(path: Path) -> bool:
-    if path.suffix != ".py":
-        return False
-    with path.open("r", encoding="utf-8", errors="replace") as fh:
-        return fh.readline().strip() == NOTEBOOK_HEADER
+def _notebook_format(path: Path) -> ImportFormat | None:
+    """How to import this file as a notebook, or None if it is a plain file.
 
-
-def local_tree(repo_root: Path, shared_repo_path: str) -> dict[str, tuple[Path, bool]]:
-    """Map every workspace path that should exist to (local file, is_notebook).
-
-    Covers the whole repo except .git and __pycache__. Python notebooks lose their
-    .py suffix in the workspace, which is how Databricks stores them.
+    Python notebooks are .py files that start with the Databricks header (SOURCE).
+    Jupyter notebooks are .ipynb files (JUPYTER). Both lose their extension in the
+    workspace, which is how Databricks stores notebooks.
     """
-    tree: dict[str, tuple[Path, bool]] = {}
+    if path.suffix == ".ipynb":
+        return ImportFormat.JUPYTER
+    if path.suffix == ".py":
+        with path.open("r", encoding="utf-8", errors="replace") as fh:
+            if fh.readline().strip() == NOTEBOOK_HEADER:
+                return ImportFormat.SOURCE
+    return None
+
+
+def local_tree(repo_root: Path, shared_repo_path: str) -> dict[str, tuple[Path, ImportFormat | None]]:
+    """Map every workspace path that should exist to (local file, notebook format).
+
+    Covers the whole repo except .git and __pycache__. The format is None for plain files.
+    """
+    tree: dict[str, tuple[Path, ImportFormat | None]] = {}
     for path in repo_root.rglob("*"):
         if not path.is_file():
             continue
         rel = path.relative_to(repo_root)
         if rel.parts[0] == ".git" or "__pycache__" in rel.parts:
             continue
-        if _is_notebook(path):
+        fmt = _notebook_format(path)
+        if fmt is not None:
             remote = f"{shared_repo_path}/{rel.with_suffix('').as_posix()}"
-            tree[remote] = (path, True)
         else:
-            tree[f"{shared_repo_path}/{rel.as_posix()}"] = (path, False)
+            remote = f"{shared_repo_path}/{rel.as_posix()}"
+        tree[remote] = (path, fmt)
     return tree
 
 
@@ -76,15 +85,17 @@ def sync_shared_repo(client: WorkspaceClient, repo_root: Path, shared_repo_path:
     for d in sorted(dirs, key=len):
         client.workspace.mkdirs(d)
 
-    for remote, (local, is_notebook) in sorted(tree.items()):
+    for remote, (local, fmt) in sorted(tree.items()):
         content = local.read_bytes()
-        if is_notebook:
+        if fmt == ImportFormat.SOURCE:
             client.workspace.upload(
                 remote, content, format=ImportFormat.SOURCE, language=Language.PYTHON, overwrite=True
             )
+        elif fmt == ImportFormat.JUPYTER:
+            client.workspace.upload(remote, content, format=ImportFormat.JUPYTER, overwrite=True)
         else:
             client.workspace.upload(remote, content, format=ImportFormat.RAW, overwrite=True)
-        print(f"synced {remote}")
+        print(f"synced {remote} ({fmt.value if fmt else 'file'})")
 
     expected = set(tree) | dirs
     existing = _list_all(client, shared_repo_path)
