@@ -3,7 +3,7 @@ name: Deploy Databricks Jobs (qa)
 "on":
   push:
     branches:
-      - "release/qa"
+      - "Release/qa"
 
 concurrency:
   group: deploy-jobs-qa
