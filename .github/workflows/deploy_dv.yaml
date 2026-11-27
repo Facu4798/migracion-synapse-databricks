@@ -21,6 +21,7 @@ jobs:
       - run: python .github/workflows/deploy_jobs.py
         env:
           DATABRICKS_HOST: ${{ secrets.DATABRICKS_HOST_DV }}
-          DATABRICKS_TOKEN: ${{ secrets.DATABRICKS_TOKEN_DV }}
+          DATABRICKS_CLIENT_ID: ${{ vars.DATABRICKS_CLIENT_ID_DV }}
+          DATABRICKS_CLIENT_SECRET: ${{ secrets.DATABRICKS_CLIENT_SECRET_DV }}
           DATABRICKS_REPO_BRANCH: ${{ vars.DATABRICKS_REPO_BRANCH_DV }}
           DATABRICKS_REPO_URL: ${{ vars.DATABRICKS_REPO_URL_DV }}
