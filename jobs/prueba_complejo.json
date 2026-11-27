@@ -1,0 +1,47 @@
+{
+  "name": "prueba-cicd-complejo",
+  "description": "Job de prueba de CI/CD: parámetros de job, tareas encadenadas y valores entre tareas.",
+  "max_concurrent_runs": 1,
+  "timeout_seconds": 1800,
+  "parameters": [
+    {"name": "env", "default": "sin-definir"},
+    {"name": "n", "default": "10"}
+  ],
+  "environments": [{"environment_key": "default", "spec": {"client": "2"}}],
+  "tags": {"proyecto": "prueba-cicd"},
+  "tasks": [
+    {
+      "task_key": "generar",
+      "environment_key": "default",
+      "max_retries": 1,
+      "timeout_seconds": 600,
+      "notebook_task": {
+        "notebook_path": "/Workspace/Shared/migracion-synapse-databricks/notebooks/prueba_generar",
+        "base_parameters": {"n": "{{job.parameters.n}}"},
+        "source": "WORKSPACE"
+      }
+    },
+    {
+      "task_key": "validar",
+      "depends_on": [{"task_key": "generar"}],
+      "environment_key": "default",
+      "run_if": "ALL_SUCCESS",
+      "notebook_task": {
+        "notebook_path": "/Workspace/Shared/migracion-synapse-databricks/notebooks/prueba_validar",
+        "base_parameters": {"env": "{{job.parameters.env}}", "upstream": "{{tasks.generar.values.total}}"},
+        "source": "WORKSPACE"
+      }
+    },
+    {
+      "task_key": "resumen",
+      "depends_on": [{"task_key": "validar"}],
+      "environment_key": "default",
+      "run_if": "ALL_SUCCESS",
+      "notebook_task": {
+        "notebook_path": "/Workspace/Shared/migracion-synapse-databricks/notebooks/prueba_resumen",
+        "base_parameters": {"env": "{{job.parameters.env}}"},
+        "source": "WORKSPACE"
+      }
+    }
+  ]
+}
