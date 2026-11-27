@@ -11,6 +11,8 @@ from databricks.sdk import WorkspaceClient
 from databricks.sdk.errors import NotFound
 from databricks.sdk.service.workspace import ImportFormat, Language, ObjectType
 
+from config import REPO_ROOT, SHARED_REPO_PATH
+
 NOTEBOOK_HEADER = "# Databricks notebook source"
 
 
@@ -102,3 +104,11 @@ def sync_shared_repo(client: WorkspaceClient, repo_root: Path, shared_repo_path:
         f"mirrored branch into {shared_repo_path}: {len(tree)} files, {len(dirs)} folders, "
         f"{len(deleted)} stale entries removed"
     )
+
+
+def main() -> None:
+    sync_shared_repo(WorkspaceClient(), REPO_ROOT, SHARED_REPO_PATH)
+
+
+if __name__ == "__main__":
+    main()

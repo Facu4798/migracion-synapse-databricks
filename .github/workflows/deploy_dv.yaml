@@ -18,7 +18,7 @@ jobs:
         with:
           python-version: "3.11"
       - run: pip install databricks-sdk
-      - run: python .github/workflows/scripts/sync_workspace.py
+      - run: python .github/workflows/scripts/workspace_sync.py
         env:
           DATABRICKS_HOST: ${{ secrets.DATABRICKS_HOST_DV }}
           DATABRICKS_CLIENT_ID: ${{ vars.DATABRICKS_CLIENT_ID_DV }}
