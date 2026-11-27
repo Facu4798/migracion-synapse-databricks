@@ -10,10 +10,30 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: pip install databricks-sdk
+      - run: python .github/workflows/scripts/sync_workspace.py
+        env:
+          DATABRICKS_HOST: ${{ secrets.DATABRICKS_HOST_PR }}
+          DATABRICKS_CLIENT_ID: ${{ vars.DATABRICKS_CLIENT_ID_PR }}
+          DATABRICKS_CLIENT_SECRET: ${{ secrets.DATABRICKS_CLIENT_SECRET_PR }}
+
   deploy:
-    uses: ./.github/workflows/deploy_reusable.yaml
-    with:
-      databricks_client_id: ${{ vars.DATABRICKS_CLIENT_ID_PR }}
-    secrets:
-      databricks_host: ${{ secrets.DATABRICKS_HOST_PR }}
-      databricks_client_secret: ${{ secrets.DATABRICKS_CLIENT_SECRET_PR }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: pip install databricks-sdk
+      - run: python .github/workflows/scripts/deploy_jobs.py
+        env:
+          DATABRICKS_HOST: ${{ secrets.DATABRICKS_HOST_PR }}
+          DATABRICKS_CLIENT_ID: ${{ vars.DATABRICKS_CLIENT_ID_PR }}
+          DATABRICKS_CLIENT_SECRET: ${{ secrets.DATABRICKS_CLIENT_SECRET_PR }}
