@@ -1,4 +1,5 @@
 import json
+import os
 from pathlib import Path
 
 from databricks.sdk import WorkspaceClient
@@ -29,6 +30,26 @@ def find_existing_job(client: WorkspaceClient, job_name: str):
     return matches[0] if matches else None
 
 
+# Who can see and manage the jobs of this environment. Set per workflow:
+#   open:       every workspace user can manage the job (dv, in).
+#   restricted: only the deploy service principals group and admins can manage it,
+#               and every user can view it (qa, pr).
+JOB_ACL_PRESET = os.environ.get("JOB_ACL_PRESET", "")
+SP_GROUP = os.environ.get("JOB_SP_GROUP", "cicd-service-principals")
+
+
+def job_acl() -> list[dict]:
+    if JOB_ACL_PRESET == "open":
+        return [{"group_name": "users", "permission_level": "CAN_MANAGE"}]
+    if JOB_ACL_PRESET == "restricted":
+        return [
+            {"group_name": SP_GROUP, "permission_level": "CAN_MANAGE"},
+            {"group_name": "admins", "permission_level": "CAN_MANAGE"},
+            {"group_name": "users", "permission_level": "CAN_VIEW"},
+        ]
+    raise RuntimeError(f"JOB_ACL_PRESET must be 'open' or 'restricted', got {JOB_ACL_PRESET!r}")
+
+
 def load_job_spec(job_path: Path) -> dict:
     spec = json.loads(job_path.read_text())
     if not spec.get("name"):
@@ -52,6 +73,7 @@ def deploy_job(client: WorkspaceClient, job_path: Path, spec: dict) -> None:
             python_task["python_file"] = correct_path(python_task["python_file"])
 
     existing = find_existing_job(client, job_name)
+    acl = job_acl()
     if existing:
         # Update in place: keeps the job_id, so schedules, permissions and
         # alerts configured on the job survive the deploy.
@@ -59,8 +81,14 @@ def deploy_job(client: WorkspaceClient, job_path: Path, spec: dict) -> None:
         client.api_client.do(
             "POST", "/api/2.1/jobs/reset", body={"job_id": existing.job_id, "new_settings": spec}
         )
+        # reset does not change permissions, so they are set explicitly. Only the
+        # job's owner (or someone with CAN_MANAGE on it) can do this.
+        client.api_client.do(
+            "PATCH", f"/api/2.0/permissions/jobs/{existing.job_id}", body={"access_control_list": acl}
+        )
         print(f"updated '{job_name}' (job_id={existing.job_id}) from {job_path.relative_to(JOBS_DIR)}")
     else:
+        spec["access_control_list"] = acl
         created = client.api_client.do("POST", "/api/2.1/jobs/create", body=spec)
         print(f"created '{job_name}' (job_id={created.get('job_id')}) from {job_path.relative_to(JOBS_DIR)}")
 
