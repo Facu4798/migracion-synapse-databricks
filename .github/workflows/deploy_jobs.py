@@ -3,9 +3,12 @@ import os
 from pathlib import Path
 
 from databricks.sdk import WorkspaceClient
+from databricks.sdk.errors import NotFound
 from databricks.sdk.service.jobs import JobSettings
+from databricks.sdk.service.workspace import ImportFormat, Language
 
-JOBS_DIR = Path(__file__).resolve().parents[2] / "jobs"
+REPO_ROOT = Path(__file__).resolve().parents[2]
+JOBS_DIR = REPO_ROOT / "jobs"
 
 # Path of the repo in the Databricks workspace. The repo name is taken from the
 # GitHub repository running the workflow (GITHUB_REPOSITORY="owner/name", set
@@ -16,6 +19,8 @@ if "/" not in _GITHUB_REPOSITORY:
     raise RuntimeError("GITHUB_REPOSITORY is not set (expected 'owner/repo'); run from GitHub Actions")
 REPO_NAME = _GITHUB_REPOSITORY.split("/", 1)[1]
 SHARED_REPO_PATH = f"{SHARED_REPO_BASE}/{REPO_NAME}"
+
+NOTEBOOK_HEADER = "# Databricks notebook source"
 
 
 def correct_path(p: str) -> str:
@@ -65,41 +70,88 @@ def deploy_job(client: WorkspaceClient, job_path: Path) -> None:
         print(f"created '{job_name}' (job_id={created.job_id}) from {job_path.relative_to(JOBS_DIR)}")
 
 
-# Branch the shared Databricks repo is pulled from, and the git URL used to
-# create the repo when it does not exist yet. Both are set per environment in
-# the workflow (DATABRICKS_REPO_BRANCH, DATABRICKS_REPO_URL).
-REPO_BRANCH = os.environ.get("DATABRICKS_REPO_BRANCH") or "main"
-REPO_URL = os.environ.get("DATABRICKS_REPO_URL") or ""
+def _is_notebook(path: Path) -> bool:
+    if path.suffix != ".py":
+        return False
+    with path.open("r", encoding="utf-8", errors="replace") as fh:
+        return fh.readline().strip() == NOTEBOOK_HEADER
 
 
-def ensure_shared_repo(client: WorkspaceClient) -> int:
-    """Return the id of the shared repo, creating it from REPO_URL if missing."""
-    existing = [
-        r for r in client.repos.list(path_prefix=SHARED_REPO_PATH) if r.path == SHARED_REPO_PATH
-    ]
-    if existing:
-        return existing[0].id
+def local_tree() -> dict[str, tuple[Path, bool]]:
+    """Map every workspace path that should exist to (local file, is_notebook).
 
-    if not REPO_URL:
-        raise RuntimeError(
-            f"repo {SHARED_REPO_PATH} does not exist and DATABRICKS_REPO_URL is not set"
-        )
-    created = client.repos.create(url=REPO_URL, provider="gitHub", path=SHARED_REPO_PATH)
-    print(f"created repo {SHARED_REPO_PATH} from {REPO_URL}")
-    return created.id
+    Covers the whole repo except .git. Python notebooks lose their .py suffix in
+    the workspace, which is how Databricks stores them.
+    """
+    tree: dict[str, tuple[Path, bool]] = {}
+    for path in REPO_ROOT.rglob("*"):
+        if not path.is_file():
+            continue
+        rel = path.relative_to(REPO_ROOT)
+        if rel.parts[0] == ".git":
+            continue
+        if _is_notebook(path):
+            remote = f"{SHARED_REPO_PATH}/{rel.with_suffix('').as_posix()}"
+            tree[remote] = (path, True)
+        else:
+            tree[f"{SHARED_REPO_PATH}/{rel.as_posix()}"] = (path, False)
+    return tree
 
 
-def sync_shared_repo(client: WorkspaceClient, branch: str = REPO_BRANCH) -> None:
-    repo_id = ensure_shared_repo(client)
-    client.repos.update(repo_id=repo_id, branch=branch)
-    print(f"pulled '{branch}' into {SHARED_REPO_PATH}")
+def _parent_dirs(remote_path: str) -> set[str]:
+    dirs = set()
+    parent = remote_path.rsplit("/", 1)[0]
+    while parent.startswith(SHARED_REPO_PATH) and parent != SHARED_REPO_PATH:
+        dirs.add(parent)
+        parent = parent.rsplit("/", 1)[0]
+    return dirs
+
+
+def sync_shared_repo(client: WorkspaceClient) -> None:
+    """Make /Workspace/Shared/<repo> an exact mirror of the checked-out branch.
+
+    Creates and updates every file and folder from the branch, at any depth, and
+    deletes whatever is in the workspace folder but no longer in the branch.
+    """
+    tree = local_tree()
+    dirs = set().union(*(_parent_dirs(p) for p in tree)) if tree else set()
+
+    client.workspace.mkdirs(SHARED_REPO_PATH)
+    for d in sorted(dirs, key=len):
+        client.workspace.mkdirs(d)
+
+    for remote, (local, is_notebook) in sorted(tree.items()):
+        content = local.read_bytes()
+        if is_notebook:
+            client.workspace.upload(
+                remote, content, format=ImportFormat.SOURCE, language=Language.PYTHON, overwrite=True
+            )
+        else:
+            client.workspace.upload(remote, content, format=ImportFormat.RAW, overwrite=True)
+        print(f"synced {remote}")
+
+    expected = set(tree) | dirs
+    existing = {obj.path for obj in client.workspace.list(SHARED_REPO_PATH, recursive=True)}
+    stale = sorted(existing - expected, key=len)  # parents first, so children are covered
+    deleted: list[str] = []
+    for path in stale:
+        if any(path.startswith(d + "/") for d in deleted):
+            continue
+        try:
+            client.workspace.delete(path, recursive=True)
+        except NotFound:
+            continue
+        deleted.append(path)
+        print(f"deleted {path}")
+
+    print(f"mirrored branch into {SHARED_REPO_PATH}: {len(tree)} files, {len(dirs)} folders, {len(deleted)} stale entries removed")
 
 
 def main() -> None:
     client = WorkspaceClient()
 
-    # Repo first: jobs must point at code that is already on the target branch,
-    # and a missing repo should abort before any job is touched.
+    # Sync first: jobs must point at code that is already in the workspace, and
+    # a failed sync should abort before any job is touched.
     sync_shared_repo(client)
 
     job_paths = sorted(JOBS_DIR.rglob("*.json"))
