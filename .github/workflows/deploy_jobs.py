@@ -4,7 +4,6 @@ from pathlib import Path
 
 from databricks.sdk import WorkspaceClient
 from databricks.sdk.errors import NotFound
-from databricks.sdk.service.jobs import JobSettings
 from databricks.sdk.service.workspace import ImportFormat, Language
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -63,11 +62,14 @@ def deploy_job(client: WorkspaceClient, job_path: Path) -> None:
     if existing:
         # Update in place: keeps the job_id, so schedules, permissions and
         # alerts configured on the job survive the deploy.
-        client.jobs.reset(job_id=existing.job_id, new_settings=JobSettings.from_dict(spec))
+        # Raw REST call: the spec goes to the API as written in the JSON file.
+        client.api_client.do(
+            "POST", "/api/2.1/jobs/reset", body={"job_id": existing.job_id, "new_settings": spec}
+        )
         print(f"updated '{job_name}' (job_id={existing.job_id}) from {job_path.relative_to(JOBS_DIR)}")
     else:
-        created = client.jobs.create(**spec)
-        print(f"created '{job_name}' (job_id={created.job_id}) from {job_path.relative_to(JOBS_DIR)}")
+        created = client.api_client.do("POST", "/api/2.1/jobs/create", body=spec)
+        print(f"created '{job_name}' (job_id={created.get('job_id')}) from {job_path.relative_to(JOBS_DIR)}")
 
 
 def _is_notebook(path: Path) -> bool:
