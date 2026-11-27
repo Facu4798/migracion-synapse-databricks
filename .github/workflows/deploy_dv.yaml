@@ -18,7 +18,7 @@ jobs:
         with:
           python-version: "3.11"
       - run: pip install databricks-sdk
-      - run: python .github/workflows/deploy_jobs.py
+      - run: python .github/workflows/scripts/deploy_jobs.py
         env:
           DATABRICKS_HOST: ${{ secrets.DATABRICKS_HOST_DV }}
           DATABRICKS_CLIENT_ID: ${{ vars.DATABRICKS_CLIENT_ID_DV }}
