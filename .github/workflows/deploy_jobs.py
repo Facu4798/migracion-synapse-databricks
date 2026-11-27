@@ -4,7 +4,7 @@ from pathlib import Path
 
 from databricks.sdk import WorkspaceClient
 from databricks.sdk.errors import NotFound
-from databricks.sdk.service.workspace import ImportFormat, Language
+from databricks.sdk.service.workspace import ImportFormat, Language, ObjectType
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 JOBS_DIR = REPO_ROOT / "jobs"
@@ -109,6 +109,20 @@ def _parent_dirs(remote_path: str) -> set[str]:
     return dirs
 
 
+def _list_all(client: WorkspaceClient, path: str) -> set[str]:
+    """Every object under path, folders included.
+
+    workspace.list(recursive=True) does not return folders, so walk the tree one
+    level at a time and recurse into each folder found.
+    """
+    found: set[str] = set()
+    for obj in client.workspace.list(path):
+        found.add(obj.path)
+        if obj.object_type == ObjectType.DIRECTORY:
+            found |= _list_all(client, obj.path)
+    return found
+
+
 def sync_shared_repo(client: WorkspaceClient) -> None:
     """Make /Workspace/Shared/<repo> an exact mirror of the checked-out branch.
 
@@ -133,7 +147,7 @@ def sync_shared_repo(client: WorkspaceClient) -> None:
         print(f"synced {remote}")
 
     expected = set(tree) | dirs
-    existing = {obj.path for obj in client.workspace.list(SHARED_REPO_PATH, recursive=True)}
+    existing = _list_all(client, SHARED_REPO_PATH)
     stale = sorted(existing - expected, key=len)  # parents first, so children are covered
     deleted: list[str] = []
     for path in stale:
