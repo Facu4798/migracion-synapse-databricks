@@ -1,23 +1,9 @@
 import json
-import os
 from pathlib import Path
 
 from databricks.sdk import WorkspaceClient
 
-from workspace_sync import sync_shared_repo
-
-REPO_ROOT = Path(__file__).resolve().parents[3]
-JOBS_DIR = REPO_ROOT / "jobs"
-
-# Path of the repo in the Databricks workspace. The repo name is taken from the
-# GitHub repository running the workflow (GITHUB_REPOSITORY="owner/name", set
-# automatically by GitHub Actions), so nothing has to be configured per project.
-SHARED_REPO_BASE = "/Workspace/Shared"
-_GITHUB_REPOSITORY = os.environ.get("GITHUB_REPOSITORY", "")
-if "/" not in _GITHUB_REPOSITORY:
-    raise RuntimeError("GITHUB_REPOSITORY is not set (expected 'owner/repo'); run from GitHub Actions")
-REPO_NAME = _GITHUB_REPOSITORY.split("/", 1)[1]
-SHARED_REPO_PATH = f"{SHARED_REPO_BASE}/{REPO_NAME}"
+from config import JOBS_DIR, REPO_NAME, SHARED_REPO_PATH
 
 MANAGED_BY_TAG = "managed_by"
 
@@ -99,10 +85,6 @@ def delete_orphan_jobs(client: WorkspaceClient, wanted_names: set[str]) -> None:
 
 def main() -> None:
     client = WorkspaceClient()
-
-    # Sync first: jobs must point at code that is already in the workspace, and
-    # a failed sync should abort before any job is touched.
-    sync_shared_repo(client, REPO_ROOT, SHARED_REPO_PATH)
 
     # Read every spec before touching the workspace: a broken JSON must stop the
     # run, otherwise its job would look like an orphan and get deleted.
