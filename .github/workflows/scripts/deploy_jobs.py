@@ -45,10 +45,6 @@ def job_acl() -> list[iam.AccessControlRequest]:
     raise RuntimeError(f"JOB_ACL_PRESET must be 'open' or 'restricted', got {JOB_ACL_PRESET!r}")
 
 
-def create_kwargs(settings: jobs.JobSettings) -> dict:
-    return {f.name: getattr(settings, f.name) for f in fields(settings) if getattr(settings, f.name) is not None}
-
-
 def load_job_spec(job_path: Path) -> dict:
     spec = json.loads(job_path.read_text())
     if not spec.get("name"):
@@ -77,7 +73,13 @@ def deploy_job(client: WorkspaceClient, job_path: Path, spec: dict) -> None:
         client.jobs.reset(job_id=job_id, new_settings=settings)
         action = "updated"
     else:
-        job_id = client.jobs.create(**create_kwargs(settings)).job_id
+        job_id = client.jobs.create(
+            **{
+                f.name: getattr(settings, f.name) 
+                for f in fields(settings) 
+                if getattr(settings, f.name) is not None
+            }
+        ).job_id
         action = "created"
     client.permissions.update("jobs", str(job_id), access_control_list=acl)
     print(f"{action} '{job_name}' (job_id={job_id}) from {job_path.relative_to(JOBS_DIR)}")
