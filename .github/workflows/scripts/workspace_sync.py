@@ -9,48 +9,35 @@ from pathlib import Path
 
 from databricks.sdk import WorkspaceClient
 from databricks.sdk.errors import NotFound
-from databricks.sdk.service.workspace import ImportFormat, Language, ObjectType
+from databricks.sdk.service.workspace import ImportFormat, ObjectType
 
 from config import REPO_ROOT, SHARED_REPO_PATH
 
-NOTEBOOK_HEADER = "# Databricks notebook source"
+
+def _is_notebook(path: Path) -> bool:
+    """Notebooks are the .ipynb files created in the workspace. Everything else is a file."""
+    return path.suffix == ".ipynb"
 
 
-def _notebook_format(path: Path) -> ImportFormat | None:
-    """How to import this file as a notebook, or None if it is a plain file.
+def local_tree(repo_root: Path, shared_repo_path: str) -> dict[str, tuple[Path, bool]]:
+    """Map every workspace path that should exist to (local file, is_notebook).
 
-    Python notebooks are .py files that start with the Databricks header (SOURCE).
-    Jupyter notebooks are .ipynb files (JUPYTER). Both are stored in the workspace
-    without their extension, like every notebook there.
+    Covers the whole repo except .git and __pycache__. Notebooks (.ipynb) lose their
+    extension in the workspace, which is how Databricks stores notebooks. Every other
+    file, including .py, keeps its name so it stays a Python file.
     """
-    if path.suffix == ".ipynb":
-        return ImportFormat.JUPYTER
-    if path.suffix == ".py":
-        with path.open("r", encoding="utf-8", errors="replace") as fh:
-            if fh.readline().strip() == NOTEBOOK_HEADER:
-                return ImportFormat.SOURCE
-    return None
-
-
-def local_tree(repo_root: Path, shared_repo_path: str) -> dict[str, tuple[Path, ImportFormat | None]]:
-    """Map every workspace path that should exist to (local file, notebook format).
-
-    Covers the whole repo except .git and __pycache__. The format is None for plain files.
-    """
-    tree: dict[str, tuple[Path, ImportFormat | None]] = {}
+    tree: dict[str, tuple[Path, bool]] = {}
     for path in repo_root.rglob("*"):
         if not path.is_file():
             continue
         rel = path.relative_to(repo_root)
         if rel.parts[0] == ".git" or "__pycache__" in rel.parts:
             continue
-        fmt = _notebook_format(path)
-        if fmt is None:
-            remote = f"{shared_repo_path}/{rel.as_posix()}"
-        else:
-            # Notebooks drop their extension in the workspace (.py and .ipynb alike).
+        if _is_notebook(path):
             remote = f"{shared_repo_path}/{rel.with_suffix('').as_posix()}"
-        tree[remote] = (path, fmt)
+        else:
+            remote = f"{shared_repo_path}/{rel.as_posix()}"
+        tree[remote] = (path, _is_notebook(path))
     return tree
 
 
@@ -100,19 +87,15 @@ def sync_shared_repo(client: WorkspaceClient, repo_root: Path, shared_repo_path:
     for d in sorted(dirs, key=len):
         client.workspace.mkdirs(d)
 
-    for remote, (local, fmt) in sorted(tree.items()):
+    for remote, (local, notebook) in sorted(tree.items()):
         content = local.read_bytes()
-        if fmt == ImportFormat.SOURCE:
-            client.workspace.upload(
-                remote, content, format=ImportFormat.SOURCE, language=Language.PYTHON, overwrite=True
-            )
-        elif fmt == ImportFormat.JUPYTER:
+        if notebook:
             # A plain file left at this name by an earlier sync would block the import.
             _remove_if_wrong_type(client, remote, ObjectType.NOTEBOOK)
             client.workspace.upload(remote, content, format=ImportFormat.JUPYTER, overwrite=True)
         else:
             client.workspace.upload(remote, content, format=ImportFormat.RAW, overwrite=True)
-        print(f"synced {remote} ({fmt.value if fmt else 'file'})")
+        print(f"synced {remote} ({'notebook' if notebook else 'file'})")
 
     expected = set(tree) | dirs
     existing = _list_all(client, shared_repo_path)
