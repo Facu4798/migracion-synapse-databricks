@@ -1,8 +1,8 @@
 {
   "name": "prueba-cicd-ciclo",
-  "description": "Job de prueba del ciclo create/update/delete del deploy.",
+  "description": "Job de prueba del ciclo create/update/delete del deploy. Segunda versión: update.",
   "max_concurrent_runs": 1,
-  "timeout_seconds": 600,
+  "timeout_seconds": 900,
   "tasks": [
     {
       "task_key": "resumen",
