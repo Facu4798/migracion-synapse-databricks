@@ -20,8 +20,8 @@ def _notebook_format(path: Path) -> ImportFormat | None:
     """How to import this file as a notebook, or None if it is a plain file.
 
     Python notebooks are .py files that start with the Databricks header (SOURCE).
-    Jupyter notebooks are .ipynb files (JUPYTER). Both lose their extension in the
-    workspace, which is how Databricks stores notebooks.
+    Jupyter notebooks are .ipynb files (JUPYTER). Both are stored in the workspace
+    without their extension, like every notebook there.
     """
     if path.suffix == ".ipynb":
         return ImportFormat.JUPYTER
@@ -45,11 +45,11 @@ def local_tree(repo_root: Path, shared_repo_path: str) -> dict[str, tuple[Path, 
         if rel.parts[0] == ".git" or "__pycache__" in rel.parts:
             continue
         fmt = _notebook_format(path)
-        if fmt == ImportFormat.SOURCE:
-            remote = f"{shared_repo_path}/{rel.with_suffix('').as_posix()}"
-        else:
-            # Jupyter notebooks keep their .ipynb name in the workspace.
+        if fmt is None:
             remote = f"{shared_repo_path}/{rel.as_posix()}"
+        else:
+            # Notebooks drop their extension in the workspace (.py and .ipynb alike).
+            remote = f"{shared_repo_path}/{rel.with_suffix('').as_posix()}"
         tree[remote] = (path, fmt)
     return tree
 
@@ -107,6 +107,7 @@ def sync_shared_repo(client: WorkspaceClient, repo_root: Path, shared_repo_path:
                 remote, content, format=ImportFormat.SOURCE, language=Language.PYTHON, overwrite=True
             )
         elif fmt == ImportFormat.JUPYTER:
+            # A plain file left at this name by an earlier sync would block the import.
             _remove_if_wrong_type(client, remote, ObjectType.NOTEBOOK)
             client.workspace.upload(remote, content, format=ImportFormat.JUPYTER, overwrite=True)
         else:
