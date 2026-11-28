@@ -75,8 +75,8 @@ def deploy_job(client: WorkspaceClient, job_path: Path, spec: dict) -> None:
     else:
         job_id = client.jobs.create(
             **{
-                f.name: getattr(settings, f.name) 
-                for f in fields(settings) 
+                f.name: getattr(settings, f.name)
+                for f in fields(settings)
                 if getattr(settings, f.name) is not None
             }
         ).job_id
