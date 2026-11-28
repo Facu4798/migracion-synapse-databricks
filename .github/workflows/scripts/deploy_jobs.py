@@ -7,6 +7,8 @@ from databricks.sdk import WorkspaceClient
 from config import JOBS_DIR, REPO_NAME, SHARED_REPO_PATH
 
 MANAGED_BY_TAG = "managed_by"
+JOB_ACL_PRESET = os.environ.get("JOB_ACL_PRESET", "")
+SP_GROUP = os.environ.get("JOB_SP_GROUP", "cicd-service-principals")
 
 
 def correct_path(p: str) -> str:
@@ -27,10 +29,6 @@ def find_existing_job(client: WorkspaceClient, job_name: str):
         ids = ", ".join(str(j.job_id) for j in matches)
         raise RuntimeError(f"more than one job named {job_name!r} (job_ids={ids}); fix manually")
     return matches[0] if matches else None
-
-
-JOB_ACL_PRESET = os.environ.get("JOB_ACL_PRESET", "")
-SP_GROUP = os.environ.get("JOB_SP_GROUP", "cicd-service-principals")
 
 
 def job_acl() -> list[dict]:
