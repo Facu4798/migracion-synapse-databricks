@@ -21,7 +21,7 @@ def local_tree(repo_root: Path, shared_repo_path: str) -> dict[str, tuple[Path, 
     extension in the workspace, which is how Databricks stores notebooks. Every other
     file, including .py, keeps its name so it stays a Python file.
     """
-    tree: dict[str, tuple[Path, bool]] = {}
+    tree = {}
     for path in repo_root.rglob("*"):
         if not path.is_file():
             continue
@@ -29,12 +29,11 @@ def local_tree(repo_root: Path, shared_repo_path: str) -> dict[str, tuple[Path, 
         if rel.parts[0] == ".git" or "__pycache__" in rel.parts:
             continue
         # Notebooks are the .ipynb files; they lose their extension in the workspace.
-        notebook = path.suffix == ".ipynb"
-        if notebook:
+        if path.suffix == ".ipynb":
             remote = f"{shared_repo_path}/{rel.with_suffix('').as_posix()}"
         else:
             remote = f"{shared_repo_path}/{rel.as_posix()}"
-        tree[remote] = (path, notebook)
+        tree[remote] = (path, path.suffix == ".ipynb")
     return tree
 
 
