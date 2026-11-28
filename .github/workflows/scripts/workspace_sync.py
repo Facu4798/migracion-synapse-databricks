@@ -43,7 +43,7 @@ def _parent_dirs(remote_path: str, shared_repo_path: str) -> set[str]:
 
 
 def _list_all(client: WorkspaceClient, path: str) -> set[str]:
-    found: set[str] = set()
+    found = set()
     for obj in client.workspace.list(path):
         found.add(obj.path)
         if obj.object_type == ObjectType.DIRECTORY:
@@ -76,7 +76,7 @@ def main() -> None:
     expected = set(tree) | dirs
     existing = _list_all(client, shared_repo_path)
     stale = sorted(existing - expected, key=len)
-    deleted: list[str] = []
+    deleted = []
     for path in stale:
         if any(path.startswith(d + "/") for d in deleted):
             continue
