@@ -78,8 +78,12 @@ def _list_all(client: WorkspaceClient, path: str) -> set[str]:
     return found
 
 
-def sync_shared_repo(client: WorkspaceClient, repo_root: Path, shared_repo_path: str) -> None:
+def main() -> None:
     """Make shared_repo_path an exact mirror of the checked-out branch."""
+    client = WorkspaceClient()
+    repo_root = REPO_ROOT
+    shared_repo_path = SHARED_REPO_PATH
+
     tree = local_tree(repo_root, shared_repo_path)
     dirs = set().union(*(_parent_dirs(p, shared_repo_path) for p in tree)) if tree else set()
 
@@ -115,10 +119,6 @@ def sync_shared_repo(client: WorkspaceClient, repo_root: Path, shared_repo_path:
         f"mirrored branch into {shared_repo_path}: {len(tree)} files, {len(dirs)} folders, "
         f"{len(deleted)} stale entries removed"
     )
-
-
-def main() -> None:
-    sync_shared_repo(WorkspaceClient(), REPO_ROOT, SHARED_REPO_PATH)
 
 
 if __name__ == "__main__":
