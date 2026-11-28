@@ -1,12 +1,16 @@
 import json
 import os
+from dataclasses import fields
 from pathlib import Path
 
 from databricks.sdk import WorkspaceClient
+from databricks.sdk.service import iam, jobs
 
 from config import JOBS_DIR, REPO_NAME, SHARED_REPO_PATH
 
 MANAGED_BY_TAG = "managed_by"
+JOB_ACL_PRESET = os.environ.get("JOB_ACL_PRESET", "")
+SP_GROUP = os.environ.get("JOB_SP_GROUP", "cicd-service-principals")
 
 
 def correct_path(p: str) -> str:
@@ -20,7 +24,6 @@ def correct_path(p: str) -> str:
 
 
 def find_existing_job(client: WorkspaceClient, job_name: str):
-    """Return the job whose settings name is exactly job_name, or None."""
     matches = [
         j for j in client.jobs.list(name=job_name) if j.settings and j.settings.name == job_name
     ]
@@ -30,24 +33,20 @@ def find_existing_job(client: WorkspaceClient, job_name: str):
     return matches[0] if matches else None
 
 
-# Who can see and manage the jobs of this environment. Set per workflow:
-#   open:       every workspace user can manage the job (dv, in).
-#   restricted: only the deploy service principals group and admins can manage it,
-#               and every user can view it (qa, pr).
-JOB_ACL_PRESET = os.environ.get("JOB_ACL_PRESET", "")
-SP_GROUP = os.environ.get("JOB_SP_GROUP", "cicd-service-principals")
-
-
-def job_acl() -> list[dict]:
+def job_acl() -> list[iam.AccessControlRequest]:
     if JOB_ACL_PRESET == "open":
-        return [{"group_name": "users", "permission_level": "CAN_MANAGE"}]
+        return [iam.AccessControlRequest(group_name="users", permission_level=iam.PermissionLevel.CAN_MANAGE)]
     if JOB_ACL_PRESET == "restricted":
         return [
-            {"group_name": SP_GROUP, "permission_level": "CAN_MANAGE"},
-            {"group_name": "admins", "permission_level": "CAN_MANAGE"},
-            {"group_name": "users", "permission_level": "CAN_VIEW"},
+            iam.AccessControlRequest(group_name=SP_GROUP, permission_level=iam.PermissionLevel.CAN_MANAGE),
+            iam.AccessControlRequest(group_name="admins", permission_level=iam.PermissionLevel.CAN_MANAGE),
+            iam.AccessControlRequest(group_name="users", permission_level=iam.PermissionLevel.CAN_VIEW),
         ]
     raise RuntimeError(f"JOB_ACL_PRESET must be 'open' or 'restricted', got {JOB_ACL_PRESET!r}")
+
+
+def create_kwargs(settings: jobs.JobSettings) -> dict:
+    return {f.name: getattr(settings, f.name) for f in fields(settings) if getattr(settings, f.name) is not None}
 
 
 def load_job_spec(job_path: Path) -> dict:
@@ -59,8 +58,6 @@ def load_job_spec(job_path: Path) -> dict:
 
 def deploy_job(client: WorkspaceClient, job_path: Path, spec: dict) -> None:
     job_name = spec["name"]
-    # Marks the job as owned by this repo, so the orphan cleanup only touches
-    # jobs this repo created and never jobs created by hand or by other repos.
     spec.setdefault("tags", {})[MANAGED_BY_TAG] = REPO_NAME
 
     for task in spec.get("tasks", []):
@@ -72,33 +69,21 @@ def deploy_job(client: WorkspaceClient, job_path: Path, spec: dict) -> None:
         if python_task and "python_file" in python_task:
             python_task["python_file"] = correct_path(python_task["python_file"])
 
-    existing = find_existing_job(client, job_name)
+    settings = jobs.JobSettings.from_dict(spec)
     acl = job_acl()
+    existing = find_existing_job(client, job_name)
     if existing:
-        # Update in place: keeps the job_id, so schedules, permissions and
-        # alerts configured on the job survive the deploy.
-        # Raw REST call: the spec goes to the API as written in the JSON file.
-        client.api_client.do(
-            "POST", "/api/2.1/jobs/reset", body={"job_id": existing.job_id, "new_settings": spec}
-        )
-        # reset does not change permissions, so they are set explicitly. Only the
-        # job's owner (or someone with CAN_MANAGE on it) can do this.
-        client.api_client.do(
-            "PATCH", f"/api/2.0/permissions/jobs/{existing.job_id}", body={"access_control_list": acl}
-        )
-        print(f"updated '{job_name}' (job_id={existing.job_id}) from {job_path.relative_to(JOBS_DIR)}")
+        job_id = existing.job_id
+        client.jobs.reset(job_id=job_id, new_settings=settings)
+        action = "updated"
     else:
-        spec["access_control_list"] = acl
-        created = client.api_client.do("POST", "/api/2.1/jobs/create", body=spec)
-        print(f"created '{job_name}' (job_id={created.get('job_id')}) from {job_path.relative_to(JOBS_DIR)}")
+        job_id = client.jobs.create(**create_kwargs(settings)).job_id
+        action = "created"
+    client.permissions.update("jobs", str(job_id), access_control_list=acl)
+    print(f"{action} '{job_name}' (job_id={job_id}) from {job_path.relative_to(JOBS_DIR)}")
 
 
 def delete_orphan_jobs(client: WorkspaceClient, wanted_names: set[str]) -> None:
-    """Delete jobs this repo created whose name is no longer in the branch.
-
-    Matches on the job's name field (not the file name, which may have typos),
-    and only on jobs carrying the managed_by tag for this repo.
-    """
     for job in client.jobs.list():
         settings = job.settings
         if not settings or not settings.tags:
@@ -114,8 +99,6 @@ def delete_orphan_jobs(client: WorkspaceClient, wanted_names: set[str]) -> None:
 def main() -> None:
     client = WorkspaceClient()
 
-    # Read every spec before touching the workspace: a broken JSON must stop the
-    # run, otherwise its job would look like an orphan and get deleted.
     specs = [(p, load_job_spec(p)) for p in sorted(JOBS_DIR.rglob("*.json"))]
     if not specs:
         print(f"no job specs found under {JOBS_DIR}")
@@ -124,12 +107,11 @@ def main() -> None:
     for job_path, spec in specs:
         try:
             deploy_job(client, job_path, spec)
-        except Exception as exc:  # noqa: BLE001 - report and keep deploying the rest
+        except Exception as exc:
             failures.append(job_path.name)
             print(f"FAILED to deploy '{job_path.name}': {exc}")
 
     if failures:
-        # Skip the orphan cleanup: a job that failed still belongs to the branch.
         raise SystemExit(f"{len(failures)} job(s) failed to deploy: {', '.join(failures)}")
 
     delete_orphan_jobs(client, {spec["name"] for _, spec in specs})

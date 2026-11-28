@@ -1,3 +1,1 @@
-# Librerias que instalan los workflows de deploy. Solo las directas: pip resuelve el resto.
-# Python: 3.11 (fijado en setup-python de cada workflow).
 databricks-sdk==0.171.0
