@@ -14,11 +14,6 @@ from databricks.sdk.service.workspace import ImportFormat, ObjectType
 from config import REPO_ROOT, SHARED_REPO_PATH
 
 
-def _is_notebook(path: Path) -> bool:
-    """Notebooks are the .ipynb files created in the workspace. Everything else is a file."""
-    return path.suffix == ".ipynb"
-
-
 def local_tree(repo_root: Path, shared_repo_path: str) -> dict[str, tuple[Path, bool]]:
     """Map every workspace path that should exist to (local file, is_notebook).
 
@@ -33,11 +28,13 @@ def local_tree(repo_root: Path, shared_repo_path: str) -> dict[str, tuple[Path, 
         rel = path.relative_to(repo_root)
         if rel.parts[0] == ".git" or "__pycache__" in rel.parts:
             continue
-        if _is_notebook(path):
+        # Notebooks are the .ipynb files; they lose their extension in the workspace.
+        notebook = path.suffix == ".ipynb"
+        if notebook:
             remote = f"{shared_repo_path}/{rel.with_suffix('').as_posix()}"
         else:
             remote = f"{shared_repo_path}/{rel.as_posix()}"
-        tree[remote] = (path, _is_notebook(path))
+        tree[remote] = (path, notebook)
     return tree
 
 
