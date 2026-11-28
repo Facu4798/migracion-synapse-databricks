@@ -1,10 +1,3 @@
-"""Mirror a checked-out branch into a folder of the Databricks workspace.
-
-The folder ends up as an exact copy of the repo: files and folders are created
-or updated at any depth, and anything in the folder that is no longer in the
-repo is deleted.
-"""
-
 from pathlib import Path
 
 from databricks.sdk import WorkspaceClient
@@ -15,12 +8,6 @@ from config import REPO_ROOT, SHARED_REPO_PATH
 
 
 def local_tree(repo_root: Path, shared_repo_path: str) -> dict[str, tuple[Path, bool]]:
-    """Map every workspace path that should exist to (local file, is_notebook).
-
-    Covers the whole repo except .git and __pycache__. Notebooks (.ipynb) lose their
-    extension in the workspace, which is how Databricks stores notebooks. Every other
-    file, including .py, keeps its name so it stays a Python file.
-    """
     tree = {}
     for path in repo_root.rglob("*"):
         if not path.is_file():
@@ -28,7 +15,6 @@ def local_tree(repo_root: Path, shared_repo_path: str) -> dict[str, tuple[Path, 
         rel = path.relative_to(repo_root)
         if rel.parts[0] == ".git" or "__pycache__" in rel.parts:
             continue
-        # Notebooks are the .ipynb files; they lose their extension in the workspace.
         if path.suffix == ".ipynb":
             remote = f"{shared_repo_path}/{rel.with_suffix('').as_posix()}"
         else:
@@ -38,10 +24,6 @@ def local_tree(repo_root: Path, shared_repo_path: str) -> dict[str, tuple[Path, 
 
 
 def _remove_if_wrong_type(client: WorkspaceClient, path: str, wanted: ObjectType) -> None:
-    """Delete path if it exists as another object type (e.g. a file where a notebook goes).
-
-    Overwriting across types fails with ResourceAlreadyExists.
-    """
     try:
         status = client.workspace.get_status(path)
     except NotFound:
@@ -61,11 +43,6 @@ def _parent_dirs(remote_path: str, shared_repo_path: str) -> set[str]:
 
 
 def _list_all(client: WorkspaceClient, path: str) -> set[str]:
-    """Every object under path, folders included.
-
-    workspace.list(recursive=True) does not return folders, so walk the tree one
-    level at a time and recurse into each folder found.
-    """
     found: set[str] = set()
     for obj in client.workspace.list(path):
         found.add(obj.path)
@@ -75,7 +52,6 @@ def _list_all(client: WorkspaceClient, path: str) -> set[str]:
 
 
 def main() -> None:
-    """Make shared_repo_path an exact mirror of the checked-out branch."""
     client = WorkspaceClient()
     repo_root = REPO_ROOT
     shared_repo_path = SHARED_REPO_PATH
@@ -90,7 +66,6 @@ def main() -> None:
     for remote, (local, notebook) in sorted(tree.items()):
         content = local.read_bytes()
         if notebook:
-            # A plain file left at this name by an earlier sync would block the import.
             _remove_if_wrong_type(client, remote, ObjectType.NOTEBOOK)
             client.workspace.upload(remote, content, format=ImportFormat.JUPYTER, overwrite=True)
         else:
@@ -99,7 +74,7 @@ def main() -> None:
 
     expected = set(tree) | dirs
     existing = _list_all(client, shared_repo_path)
-    stale = sorted(existing - expected, key=len)  # parents first, so children are covered
+    stale = sorted(existing - expected, key=len)
     deleted: list[str] = []
     for path in stale:
         if any(path.startswith(d + "/") for d in deleted):
