@@ -69,6 +69,7 @@ def main() -> None:
             _remove_if_wrong_type(client, remote, ObjectType.NOTEBOOK)
             client.workspace.upload(remote, content, format=ImportFormat.JUPYTER, overwrite=True)
         else:
+            _remove_if_wrong_type(client, remote, ObjectType.FILE)
             client.workspace.upload(remote, content, format=ImportFormat.RAW, overwrite=True)
         print(f"synced {remote} ({'notebook' if notebook else 'file'})")
 
