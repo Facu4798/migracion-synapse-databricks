@@ -43,7 +43,7 @@ def _parent_dirs(remote_path: str, shared_repo_path: str) -> set[str]:
 
 
 def _list_all(client: WorkspaceClient, path: str) -> set[str]:
-    found: set[str] = set()
+    found = set()
     for obj in client.workspace.list(path):
         found.add(obj.path)
         if obj.object_type == ObjectType.DIRECTORY:
@@ -69,13 +69,14 @@ def main() -> None:
             _remove_if_wrong_type(client, remote, ObjectType.NOTEBOOK)
             client.workspace.upload(remote, content, format=ImportFormat.JUPYTER, overwrite=True)
         else:
+            _remove_if_wrong_type(client, remote, ObjectType.FILE)
             client.workspace.upload(remote, content, format=ImportFormat.RAW, overwrite=True)
         print(f"synced {remote} ({'notebook' if notebook else 'file'})")
 
     expected = set(tree) | dirs
     existing = _list_all(client, shared_repo_path)
     stale = sorted(existing - expected, key=len)
-    deleted: list[str] = []
+    deleted = []
     for path in stale:
         if any(path.startswith(d + "/") for d in deleted):
             continue
