@@ -1,8 +1,10 @@
 import json
 import os
+from dataclasses import fields
 from pathlib import Path
 
 from databricks.sdk import WorkspaceClient
+from databricks.sdk.service import iam, jobs
 
 from config import JOBS_DIR, REPO_NAME, SHARED_REPO_PATH
 
@@ -31,16 +33,20 @@ def find_existing_job(client: WorkspaceClient, job_name: str):
     return matches[0] if matches else None
 
 
-def job_acl() -> list[dict]:
+def job_acl() -> list[iam.AccessControlRequest]:
     if JOB_ACL_PRESET == "open":
-        return [{"group_name": "users", "permission_level": "CAN_MANAGE"}]
+        return [iam.AccessControlRequest(group_name="users", permission_level=iam.PermissionLevel.CAN_MANAGE)]
     if JOB_ACL_PRESET == "restricted":
         return [
-            {"group_name": SP_GROUP, "permission_level": "CAN_MANAGE"},
-            {"group_name": "admins", "permission_level": "CAN_MANAGE"},
-            {"group_name": "users", "permission_level": "CAN_VIEW"},
+            iam.AccessControlRequest(group_name=SP_GROUP, permission_level=iam.PermissionLevel.CAN_MANAGE),
+            iam.AccessControlRequest(group_name="admins", permission_level=iam.PermissionLevel.CAN_MANAGE),
+            iam.AccessControlRequest(group_name="users", permission_level=iam.PermissionLevel.CAN_VIEW),
         ]
     raise RuntimeError(f"JOB_ACL_PRESET must be 'open' or 'restricted', got {JOB_ACL_PRESET!r}")
+
+
+def create_kwargs(settings: jobs.JobSettings) -> dict:
+    return {f.name: getattr(settings, f.name) for f in fields(settings) if getattr(settings, f.name) is not None}
 
 
 def load_job_spec(job_path: Path) -> dict:
@@ -63,20 +69,18 @@ def deploy_job(client: WorkspaceClient, job_path: Path, spec: dict) -> None:
         if python_task and "python_file" in python_task:
             python_task["python_file"] = correct_path(python_task["python_file"])
 
-    existing = find_existing_job(client, job_name)
+    settings = jobs.JobSettings.from_dict(spec)
     acl = job_acl()
+    existing = find_existing_job(client, job_name)
     if existing:
-        client.api_client.do(
-            "POST", "/api/2.1/jobs/reset", body={"job_id": existing.job_id, "new_settings": spec}
-        )
-        client.api_client.do(
-            "PATCH", f"/api/2.0/permissions/jobs/{existing.job_id}", body={"access_control_list": acl}
-        )
-        print(f"updated '{job_name}' (job_id={existing.job_id}) from {job_path.relative_to(JOBS_DIR)}")
+        job_id = existing.job_id
+        client.jobs.reset(job_id=job_id, new_settings=settings)
+        action = "updated"
     else:
-        spec["access_control_list"] = acl
-        created = client.api_client.do("POST", "/api/2.1/jobs/create", body=spec)
-        print(f"created '{job_name}' (job_id={created.get('job_id')}) from {job_path.relative_to(JOBS_DIR)}")
+        job_id = client.jobs.create(**create_kwargs(settings)).job_id
+        action = "created"
+    client.permissions.update("jobs", str(job_id), access_control_list=acl)
+    print(f"{action} '{job_name}' (job_id={job_id}) from {job_path.relative_to(JOBS_DIR)}")
 
 
 def delete_orphan_jobs(client: WorkspaceClient, wanted_names: set[str]) -> None:
