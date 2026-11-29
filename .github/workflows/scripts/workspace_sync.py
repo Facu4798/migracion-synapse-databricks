@@ -15,12 +15,22 @@ def local_tree(repo_root: Path, shared_repo_path: str) -> dict[str, tuple[Path, 
         rel = path.relative_to(repo_root)
         if rel.parts[0] == ".git" or "__pycache__" in rel.parts:
             continue
+        if path.name.endswith(".dbquery.ipynb"):
+            continue
         if path.suffix == ".ipynb":
             remote = f"{shared_repo_path}/{rel.with_suffix('').as_posix()}"
         else:
             remote = f"{shared_repo_path}/{rel.as_posix()}"
         tree[remote] = (path, path.suffix == ".ipynb")
     return tree
+
+
+def local_query_paths(repo_root: Path, shared_repo_path: str) -> set[str]:
+    return {
+        f"{shared_repo_path}/{path.relative_to(repo_root).as_posix().removesuffix('.dbquery.ipynb')}"
+        for path in repo_root.rglob("*.dbquery.ipynb")
+        if path.relative_to(repo_root).parts[0] != ".git"
+    }
 
 
 def _remove_if_wrong_type(client: WorkspaceClient, path: str, wanted: ObjectType) -> None:
@@ -57,7 +67,8 @@ def main() -> None:
     shared_repo_path = SHARED_REPO_PATH
 
     tree = local_tree(repo_root, shared_repo_path)
-    dirs = set().union(*(_parent_dirs(p, shared_repo_path) for p in tree)) if tree else set()
+    queries = local_query_paths(repo_root, shared_repo_path)
+    dirs = set().union(*(_parent_dirs(p, shared_repo_path) for p in tree | dict.fromkeys(queries))) if tree or queries else set()
 
     client.workspace.mkdirs(shared_repo_path)
     for d in sorted(dirs, key=len):
@@ -73,7 +84,7 @@ def main() -> None:
             client.workspace.upload(remote, content, format=ImportFormat.RAW, overwrite=True)
         print(f"synced {remote} ({'notebook' if notebook else 'file'})")
 
-    expected = set(tree) | dirs
+    expected = set(tree) | queries | dirs
     existing = _list_all(client, shared_repo_path)
     stale = sorted(existing - expected, key=len)
     deleted = []
