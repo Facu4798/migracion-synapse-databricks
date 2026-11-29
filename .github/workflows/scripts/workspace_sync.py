@@ -4,7 +4,7 @@ from databricks.sdk import WorkspaceClient
 from databricks.sdk.errors import NotFound
 from databricks.sdk.service.workspace import ImportFormat, ObjectType
 
-from config import REPO_ROOT, SHARED_REPO_PATH
+from config import DASHBOARDS_REMOTE_PATH, REPO_ROOT, SHARED_REPO_PATH
 
 
 def local_tree(repo_root: Path, shared_repo_path: str) -> dict[str, tuple[Path, bool]]:
@@ -52,6 +52,10 @@ def _parent_dirs(remote_path: str, shared_repo_path: str) -> set[str]:
     return dirs
 
 
+def _is_protected(path: str) -> bool:
+    return path == DASHBOARDS_REMOTE_PATH or path.startswith(DASHBOARDS_REMOTE_PATH + "/")
+
+
 def _list_all(client: WorkspaceClient, path: str) -> set[str]:
     found = set()
     for obj in client.workspace.list(path):
@@ -89,7 +93,7 @@ def main() -> None:
 
     expected = set(tree) | queries | dirs
     existing = _list_all(client, shared_repo_path)
-    stale = sorted(existing - expected, key=len)
+    stale = sorted((p for p in existing - expected if not _is_protected(p)), key=len)
     deleted = []
     for path in stale:
         if any(path.startswith(d + "/") for d in deleted):
