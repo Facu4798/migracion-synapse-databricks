@@ -26,11 +26,12 @@ def load_dashboards() -> dict[str, str]:
 
 
 def find_managed(client: WorkspaceClient) -> dict[str, str]:
-    return {
-        d.display_name: d.dashboard_id
-        for d in client.lakeview.list()
-        if d.parent_path == PARENT_PATH
-    }
+    # list() no devuelve parent_path, así que hay que pedir cada dashboard.
+    managed = {}
+    for d in client.lakeview.list():
+        if client.lakeview.get(d.dashboard_id).parent_path == PARENT_PATH:
+            managed[d.display_name] = d.dashboard_id
+    return managed
 
 
 def deploy_dashboard(client: WorkspaceClient, name: str, content: str, managed: dict[str, str]) -> None:
