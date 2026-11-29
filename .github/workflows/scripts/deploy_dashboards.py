@@ -4,6 +4,7 @@ from pathlib import Path
 
 from databricks.sdk import WorkspaceClient
 from databricks.sdk.service.dashboards import Dashboard
+from databricks.sdk.service.workspace import ObjectType
 
 from config import DASHBOARDS_DIR, DASHBOARDS_REMOTE_PATH, REPO_NAME
 
@@ -26,11 +27,14 @@ def load_dashboards() -> dict[str, str]:
 
 
 def find_managed(client: WorkspaceClient) -> dict[str, str]:
-    # list() no devuelve parent_path, así que hay que pedir cada dashboard.
+    # Se lee la carpeta y no lakeview.list(): list() no devuelve parent_path y no
+    # encontró el dashboard que ya existía. resource_id es el id del dashboard.
     managed = {}
-    for d in client.lakeview.list():
-        if client.lakeview.get(d.dashboard_id).parent_path == PARENT_PATH:
-            managed[d.display_name] = d.dashboard_id
+    for obj in client.workspace.list(PARENT_PATH):
+        if obj.object_type != ObjectType.DASHBOARD:
+            continue
+        name = obj.path.rsplit("/", 1)[1].removesuffix(DASHBOARD_EXT)
+        managed[name] = obj.resource_id
     return managed
 
 
