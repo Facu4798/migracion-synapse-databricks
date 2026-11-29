@@ -1,7 +1,9 @@
+import json
 from pathlib import Path
 
 from databricks.sdk import WorkspaceClient
 from databricks.sdk.errors import NotFound
+from databricks.sdk.service.sql import CreateQueryRequestQuery, UpdateQueryRequestQuery
 from databricks.sdk.service.workspace import ImportFormat, ObjectType
 
 from config import REPO_ROOT, SHARED_REPO_PATH
@@ -16,13 +18,33 @@ def local_tree(repo_root: Path, shared_repo_path: str) -> dict[str, tuple[Path, 
         if rel.parts[0] == ".git" or "__pycache__" in rel.parts:
             continue
         if path.name.endswith(".dbquery.ipynb"):
-            remote = f"{shared_repo_path}/{rel.as_posix().removesuffix('.dbquery.ipynb')}"
-        elif path.suffix == ".ipynb":
+            continue
+        if path.suffix == ".ipynb":
             remote = f"{shared_repo_path}/{rel.with_suffix('').as_posix()}"
         else:
             remote = f"{shared_repo_path}/{rel.as_posix()}"
         tree[remote] = (path, path.suffix == ".ipynb")
     return tree
+
+
+def local_queries(repo_root: Path, shared_repo_path: str) -> dict[str, dict]:
+    queries = {}
+    for path in repo_root.rglob("*.dbquery.ipynb"):
+        rel = path.relative_to(repo_root)
+        if rel.parts[0] == ".git":
+            continue
+        notebook = json.loads(path.read_text(encoding="utf-8"))
+        options = notebook["metadata"]["application/vnd.databricks.v1+notebook"]["notebookMetadata"]["sqlQueryOptions"]
+        remote = f"{shared_repo_path}/{rel.as_posix().removesuffix('.dbquery.ipynb')}"
+        queries[remote] = {
+            "name": rel.name.removesuffix(".dbquery.ipynb"),
+            "parent": remote.rsplit("/", 1)[0],
+            "text": "".join(notebook["cells"][0]["source"]),
+            "catalog": options.get("catalog"),
+            "schema": options.get("schema"),
+            "auto_limit": options.get("applyAutoLimit"),
+        }
+    return queries
 
 
 def _remove_if_wrong_type(client: WorkspaceClient, path: str, wanted: ObjectType) -> None:
@@ -59,7 +81,8 @@ def main() -> None:
     shared_repo_path = SHARED_REPO_PATH
 
     tree = local_tree(repo_root, shared_repo_path)
-    dirs = set().union(*(_parent_dirs(p, shared_repo_path) for p in tree)) if tree else set()
+    queries = local_queries(repo_root, shared_repo_path)
+    dirs = set().union(*(_parent_dirs(p, shared_repo_path) for p in {**tree, **queries})) if tree or queries else set()
 
     client.workspace.mkdirs(shared_repo_path)
     for d in sorted(dirs, key=len):
@@ -75,7 +98,40 @@ def main() -> None:
             client.workspace.upload(remote, content, format=ImportFormat.RAW, overwrite=True)
         print(f"synced {remote} ({'notebook' if notebook else 'file'})")
 
-    expected = set(tree) | dirs
+    for remote, query in sorted(queries.items()):
+        try:
+            status = client.workspace.get_status(remote)
+        except NotFound:
+            status = None
+        if status and status.object_type == ObjectType.NOTEBOOK:
+            client.workspace.delete(remote)
+            status = None
+        if status:
+            client.queries.update(
+                id=status.resource_id,
+                update_mask="query_text,catalog,schema,apply_auto_limit",
+                query=UpdateQueryRequestQuery(
+                    query_text=query["text"],
+                    catalog=query["catalog"],
+                    schema=query["schema"],
+                    apply_auto_limit=query["auto_limit"],
+                ),
+            )
+            print(f"synced {remote} (query updated)")
+        else:
+            client.queries.create(
+                query=CreateQueryRequestQuery(
+                    display_name=query["name"],
+                    parent_path=query["parent"],
+                    query_text=query["text"],
+                    catalog=query["catalog"],
+                    schema=query["schema"],
+                    apply_auto_limit=query["auto_limit"],
+                )
+            )
+            print(f"synced {remote} (query created)")
+
+    expected = set(tree) | set(queries) | dirs
     existing = _list_all(client, shared_repo_path)
     stale = sorted(existing - expected, key=len)
     deleted = []
@@ -90,7 +146,7 @@ def main() -> None:
         print(f"deleted {path}")
 
     print(
-        f"mirrored branch into {shared_repo_path}: {len(tree)} files, {len(dirs)} folders, "
+        f"mirrored branch into {shared_repo_path}: {len(tree)} files, {len(queries)} queries, {len(dirs)} folders, "
         f"{len(deleted)} stale entries removed"
     )
 
