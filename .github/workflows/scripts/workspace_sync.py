@@ -15,7 +15,7 @@ def local_tree(repo_root: Path, shared_repo_path: str) -> dict[str, tuple[Path, 
         rel = path.relative_to(repo_root)
         if rel.parts[0] == ".git" or "__pycache__" in rel.parts:
             continue
-        if path.name.endswith(".dbquery.ipynb"):
+        if path.name.endswith((".dbquery.ipynb", ".lvdash.json")):
             continue
         if path.suffix == ".ipynb":
             remote = f"{shared_repo_path}/{rel.with_suffix('').as_posix()}"
@@ -55,6 +55,9 @@ def _parent_dirs(remote_path: str, shared_repo_path: str) -> set[str]:
 def _list_all(client: WorkspaceClient, path: str) -> set[str]:
     found = set()
     for obj in client.workspace.list(path):
+        if obj.object_type == ObjectType.DASHBOARD:
+            # Los dashboards los gestiona deploy_dashboards.py, no el espejado.
+            continue
         found.add(obj.path)
         if obj.object_type == ObjectType.DIRECTORY:
             found |= _list_all(client, obj.path)

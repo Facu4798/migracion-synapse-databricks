@@ -3,6 +3,7 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 JOBS_DIR = REPO_ROOT / "jobs"
+DASHBOARDS_DIR = REPO_ROOT / "dashboards"
 
 SHARED_REPO_BASE = "/Workspace/Shared"
 _GITHUB_REPOSITORY = os.environ.get("GITHUB_REPOSITORY", "")
