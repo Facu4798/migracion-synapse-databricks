@@ -5,13 +5,12 @@ from pathlib import Path
 from databricks.sdk import WorkspaceClient
 from databricks.sdk.service.dashboards import Dashboard
 
-from config import DASHBOARDS_DIR, REPO_NAME, SHARED_REPO_PATH
+from config import DASHBOARDS_DIR, DASHBOARDS_REMOTE_PATH, REPO_NAME
 
 DASHBOARD_EXT = ".lvdash.json"
 DATASET_CATALOG = os.environ.get("DASHBOARD_DATASET_CATALOG") or None
 DATASET_SCHEMA = os.environ.get("DASHBOARD_DATASET_SCHEMA") or None
-# Misma carpeta que los JSON espejados (como jobs/). workspace_sync no borra objetos DASHBOARD.
-PARENT_PATH = f"{SHARED_REPO_PATH}/dashboards"
+PARENT_PATH = DASHBOARDS_REMOTE_PATH
 
 
 def load_dashboards() -> dict[str, str]:
