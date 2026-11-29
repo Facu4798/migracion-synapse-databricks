@@ -52,3 +52,17 @@ jobs:
           DATABRICKS_HOST: ${{ secrets.DATABRICKS_HOST_QA }}
           DATABRICKS_CLIENT_ID: ${{ vars.DATABRICKS_CLIENT_ID_QA }}
           DATABRICKS_CLIENT_SECRET: ${{ secrets.DATABRICKS_CLIENT_SECRET_QA }}
+
+  dashboards:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: pip install -r .github/workflows/requirements.txt
+      - run: python .github/workflows/scripts/deploy_dashboards.py
+        env:
+          DATABRICKS_HOST: ${{ secrets.DATABRICKS_HOST_QA }}
+          DATABRICKS_CLIENT_ID: ${{ vars.DATABRICKS_CLIENT_ID_QA }}
+          DATABRICKS_CLIENT_SECRET: ${{ secrets.DATABRICKS_CLIENT_SECRET_QA }}
