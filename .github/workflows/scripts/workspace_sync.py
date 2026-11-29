@@ -2,7 +2,7 @@ import json
 from pathlib import Path
 
 from databricks.sdk import WorkspaceClient
-from databricks.sdk.errors import NotFound
+from databricks.sdk.errors import BadRequest, NotFound
 from databricks.sdk.service.sql import CreateQueryRequestQuery, UpdateQueryRequestQuery
 from databricks.sdk.service.workspace import ImportFormat, ObjectType
 
@@ -99,16 +99,20 @@ def main() -> None:
         print(f"synced {remote} ({'notebook' if notebook else 'file'})")
 
     for remote, query in sorted(queries.items()):
+        query_id = None
         try:
-            status = client.workspace.get_status(remote)
-        except NotFound:
-            status = None
-        if status and status.object_type == ObjectType.NOTEBOOK:
+            client.workspace.get_status(remote)
             client.workspace.delete(remote)
-            status = None
-        if status:
+        except NotFound:
+            pass
+        except BadRequest:
+            query_id = next(
+                (q.id for q in client.queries.list() if q.display_name == query["name"]),
+                None,
+            )
+        if query_id:
             client.queries.update(
-                id=status.resource_id,
+                id=query_id,
                 update_mask="query_text,catalog,schema,apply_auto_limit",
                 query=UpdateQueryRequestQuery(
                     query_text=query["text"],
