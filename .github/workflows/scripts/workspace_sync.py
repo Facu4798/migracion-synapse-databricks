@@ -15,7 +15,9 @@ def local_tree(repo_root: Path, shared_repo_path: str) -> dict[str, tuple[Path, 
         rel = path.relative_to(repo_root)
         if rel.parts[0] == ".git" or "__pycache__" in rel.parts:
             continue
-        if path.suffix == ".ipynb":
+        if path.name.endswith(".dbquery.ipynb"):
+            remote = f"{shared_repo_path}/{rel.as_posix().removesuffix('.dbquery.ipynb')}"
+        elif path.suffix == ".ipynb":
             remote = f"{shared_repo_path}/{rel.with_suffix('').as_posix()}"
         else:
             remote = f"{shared_repo_path}/{rel.as_posix()}"
