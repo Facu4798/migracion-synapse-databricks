@@ -38,3 +38,17 @@ jobs:
           DATABRICKS_HOST: ${{ secrets.DATABRICKS_HOST_DV }}
           DATABRICKS_CLIENT_ID: ${{ vars.DATABRICKS_CLIENT_ID_DV }}
           DATABRICKS_CLIENT_SECRET: ${{ secrets.DATABRICKS_CLIENT_SECRET_DV }}
+
+  queries:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: pip install -r .github/workflows/requirements.txt
+      - run: python .github/workflows/scripts/deploy_queries.py
+        env:
+          DATABRICKS_HOST: ${{ secrets.DATABRICKS_HOST_DV }}
+          DATABRICKS_CLIENT_ID: ${{ vars.DATABRICKS_CLIENT_ID_DV }}
+          DATABRICKS_CLIENT_SECRET: ${{ secrets.DATABRICKS_CLIENT_SECRET_DV }}
